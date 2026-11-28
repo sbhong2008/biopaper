@@ -1,0 +1,38 @@
+name: paper-alert
+on:
+  schedule:
+    - cron: "23 * * * *"   # 매시 23분(UTC) = 1시간마다
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run=새 논문 확인, test=연결 시험 메시지"
+        default: run
+        type: choice
+        options: [run, test]
+permissions:
+  contents: write
+concurrency: paper-alert
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: 새 논문 확인·알림
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
+          CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
+        run: python paper.py ${{ inputs.mode || 'run' }}
+      - name: 본 논문 기록 저장
+        run: |
+          git config user.name "biopaper-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/seen.json
+          git diff --cached --quiet || (git commit -m "seen 갱신" && git push)
