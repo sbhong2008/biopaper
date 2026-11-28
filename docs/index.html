@@ -74,6 +74,9 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 .acts{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .acts a,.acts button{font:inherit;font-size:14px;font-weight:600;color:var(--accent);background:var(--accent-soft);
   border:0;border-radius:8px;padding:7px 12px;text-decoration:none;cursor:pointer}
+.abl{font-size:12px;font-weight:700;color:var(--accent);letter-spacing:.04em;margin-bottom:4px}
+.abl.ko{margin-top:14px;padding-top:10px;border-top:1px dashed var(--line)}
+.kot{white-space:pre-line}
 .abs{margin-top:10px;font-size:14.5px;line-height:1.65;color:var(--ink);border-top:1px dashed var(--line);padding-top:10px;white-space:pre-line}
 .empty{text-align:center;color:var(--sub);padding:40px 10px;background:var(--card);border:1px dashed var(--line);border-radius:var(--r)}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px}
@@ -224,7 +227,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 
   <div class="panel">
     <h2>📝 알림 내용</h2>
-    <div class="row"><span>초록 앞부분 함께 보내기</span><label class="sw"><input type="checkbox" id="stAbs"><i></i></label></div>
+    <div class="row"><span>초록 함께 보내기<br><span class="small">영문 + 한글 번역</span></span><label class="sw"><input type="checkbox" id="stAbs"><i></i></label></div>
     <div class="row"><span>SCI·SCIE 저널 논문만</span><label class="sw"><input type="checkbox" id="stSci"><i></i></label></div>
     <div class="row"><span>한 번에 보낼 최대 논문 수</span><select id="stMax"><option>10</option><option>20</option><option>30</option><option>50</option></select></div>
   </div>
@@ -419,7 +422,7 @@ function card(p) {
       <a href="https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/" target="_blank" rel="noopener">PubMed</a>
       ${p.doi ? `<a href="https://doi.org/${esc(p.doi)}" target="_blank" rel="noopener">원문(DOI)</a>` : ""}
     </div>
-    <div class="abs" id="abs-${p.pmid}" hidden>${esc(p.abstract)}</div>
+    <div class="abs" id="abs-${p.pmid}" hidden><div class="abl">Abstract</div>${esc(p.abstract)}<div class="abl ko">한글 번역</div><div class="kot" data-ko="${p.pmid}"></div></div>
   </article>`;
 }
 
@@ -429,7 +432,28 @@ document.addEventListener("click", e => {
   const el = $("abs-" + b.dataset.abs);
   el.hidden = !el.hidden;
   b.textContent = el.hidden ? "초록 보기" : "초록 닫기";
+  if (!el.hidden) translateAbs(b.dataset.abs, el);
 });
+
+/* ---------- 초록 한글 번역 ---------- */
+const KO = {};
+async function translateAbs(pmid, el) {
+  const box = el.querySelector(".kot");
+  if (KO[pmid]) { box.textContent = KO[pmid]; return; }
+  const p = feedData.concat(lastSearch).find(x => x.pmid === pmid);
+  if (!p || !p.abstract) return;
+  box.innerHTML = '<span class="spin"></span>번역 중…';
+  try {
+    const r = await fetch("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=ko", {
+      method: "POST", headers: {"Content-Type": "application/x-www-form-urlencoded"}, body: new URLSearchParams({q: p.abstract})});
+    const d = await r.json();
+    KO[pmid] = (Array.isArray(d[0]) ? d[0][0] : d[0]) || "";
+    if (!KO[pmid]) throw 0;
+    box.textContent = KO[pmid];
+  } catch {
+    box.innerHTML = `번역을 불러오지 못했습니다. <a href="https://translate.google.com/?sl=en&tl=ko&text=${encodeURIComponent(p.abstract.slice(0, 4500))}" target="_blank" rel="noopener">구글 번역에서 보기</a>`;
+  }
+}
 
 /* ---------- 새 논문 ---------- */
 let feedPr = {}, feedCount = 0, feedStart = 0;

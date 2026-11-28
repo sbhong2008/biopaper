@@ -24,7 +24,7 @@ docs/settings.enc 에 암호화되어 저장됩니다 (해독 키 = Secret SETTI
   MAIL_TO                         설정에 받는 메일이 비어 있을 때의 기본 주소
   CONFIG_JSON                     settings.enc가 없을 때 쓰는 예비 키워드 조건
 """
-import base64, hashlib, json, os, re, smtplib, sys, time, urllib.parse, urllib.request
+import base64, hashlib, html, json, os, re, smtplib, sys, time, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from email.mime.text import MIMEText
 
@@ -152,7 +152,7 @@ def abstracts(pmids):
                 continue
             t = " ".join(re.findall(r"<ArticleTitle[^>]*>(.*?)</ArticleTitle>", art, re.S))
             a = " ".join(re.findall(r"<AbstractText[^>]*>(.*?)</AbstractText>", art, re.S))
-            clean = lambda x: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", x)).strip()
+            clean = lambda x: html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", x))).strip()
             res[m.group(1)] = (clean(t + " " + a), clean(a))
     return res
 
@@ -194,6 +194,38 @@ def select(cfg, days):
 
 
 # ---------------- 발송 ----------------
+_ko_cache = {}
+
+
+def ko(text):
+    """영문 → 한국어 (무료 번역 엔드포인트, 실패 시 빈 문자열 → 영문만 표시)"""
+    if not text or text in _ko_cache:
+        return _ko_cache.get(text, "")
+    u = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=ko"
+    for i in range(3):
+        try:
+            req = urllib.request.Request(u, urllib.parse.urlencode({"q": text}).encode(), {"User-Agent": "Mozilla/5.0"})
+            d = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+            out = d[0] if isinstance(d, list) and d and isinstance(d[0], str) else ""
+            if isinstance(d, list) and d and isinstance(d[0], list):
+                out = d[0][0]
+            _ko_cache[text] = out.strip()
+            time.sleep(0.3)
+            return _ko_cache[text]
+        except Exception:
+            time.sleep(1.5 * (i + 1))
+    return ""
+
+
+def snippet(a, limit=600):
+    """문장 단위로 limit자 안쪽까지 자르기"""
+    if len(a) <= limit:
+        return a
+    cut = a[:limit]
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    return (cut[:end + 1] if end > limit * 0.4 else cut.rsplit(" ", 1)[0]) + " …"
+
+
 def fmt(p, req_name, with_abs):
     s = (f"📄 {p['title']}\n"
          f"🏷 {req_name} + {', '.join(p['topics'])}\n"
@@ -201,8 +233,11 @@ def fmt(p, req_name, with_abs):
          f"👥 {p['authors']}\n"
          f"🔗 {p['url']}" + (f"\nDOI: {p['doi']}" if p["doi"] else ""))
     if with_abs and p["abstract"]:
-        a = p["abstract"]
-        s += "\n📝 " + (a[:350].rsplit(" ", 1)[0] + " …" if len(a) > 350 else a)
+        en = snippet(p["abstract"])
+        s += f"\n📝 Abstract: {en}"
+        k = ko(en)
+        if k:
+            s += f"\n📝 초록(번역): {k}"
     return s
 
 
