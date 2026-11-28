@@ -92,6 +92,30 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 #lock .btn{width:100%;font-size:17px;min-height:48px}
 #lock .err{color:var(--new);font-size:14px;min-height:20px;margin-top:8px}
 #lock label.chk{border:0;background:none;padding:0;min-height:auto;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.panel h2+.row{border-top:0}
+.row select{min-width:110px}
+.sw{position:relative;flex:none;width:50px;height:30px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.sw i{position:absolute;inset:0;background:var(--line);border-radius:30px;transition:.2s;pointer-events:none}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.sw input:checked+i{background:var(--accent)}
+.sw input:checked+i:after{transform:translateX(20px)}
+.opt{display:flex;gap:8px;align-items:center;padding:8px 0;cursor:pointer}
+.opt input{width:20px;height:20px;accent-color:var(--accent)}
+.mail{display:flex;justify-content:space-between;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:7px 8px 7px 12px;margin:5px 0;overflow-wrap:anywhere}
+.x{font:inherit;border:0;background:none;color:var(--sub);font-size:18px;cursor:pointer;padding:2px 8px}
+.kw{display:grid;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px;position:relative}
+.kw.req{border-color:var(--accent)}
+.kw input,.kw textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+.kw input{font-weight:700}
+.kw textarea{font-size:14.5px;resize:vertical}
+.kw .x{position:absolute;right:4px;top:4px}
+.kw.topic input{padding-right:36px}
+.savebar{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--bg);padding:10px 0 calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.savebar .btn{flex:1 1 140px}
+.savebar .small{flex:1 1 100%}
+#stDays .chip{min-width:44px}
 .logout{float:right;font:inherit;font-size:13px;color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:8px;padding:5px 10px;cursor:pointer}
 </style>
 </head>
@@ -105,7 +129,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="lock"><form class="panel" id="lockForm">
   <h2 style="margin:0">🔒 보안코드</h2>
   <p class="small" style="margin:6px 0 0">받으신 보안코드를 입력하세요.</p>
-  <input type="password" id="code" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" aria-label="보안코드">
+  <input type="password" id="code" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="보안코드">
   <label class="chk"><input type="checkbox" id="remember" checked> 이 기기에서 기억하기</label>
   <button class="btn" type="submit">열기</button>
   <div class="err" id="lockErr"></div>
@@ -114,7 +138,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 <nav hidden id="nav"><div class="wrap" role="tablist">
   <button role="tab" aria-selected="true" data-tab="feed">새 논문</button>
   <button role="tab" aria-selected="false" data-tab="search">검색</button>
-  <button role="tab" aria-selected="false" data-tab="rule">알림 조건</button>
+  <button role="tab" aria-selected="false" data-tab="set">⚙️ 설정</button>
 </div></nav>
 
 <main hidden id="main"><div class="wrap">
@@ -171,22 +195,73 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
   <button class="btn ghost more" id="sMore" hidden>더 보기</button>
 </section>
 
-<section id="rule" hidden>
+<section id="set" hidden>
   <div class="panel">
-    <h2>알림이 오는 조건</h2>
-    <div id="rReq"></div>
-    <div class="plus">＋ 아래 주제 중 하나 이상</div>
-    <div id="rTopics"></div>
+    <h2>📬 받는 방법</h2>
+    <div class="row"><span>이메일로 받기</span><label class="sw"><input type="checkbox" id="stEmail"><i></i></label></div>
+    <div id="mailBox">
+      <div class="small" style="margin:6px 0">받는 이메일 주소 (여러 개 가능)</div>
+      <div id="mailList"></div>
+      <div class="bar" style="margin:8px 0 0"><input type="email" id="mailNew" placeholder="name@example.com" autocomplete="email" style="flex:1 1 200px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;min-height:42px"><button class="btn ghost" id="mailAdd" type="button">추가</button></div>
+      <div class="small" id="mailHint">비워 두면 관리자가 정한 기본 주소로 보냅니다.</div>
+    </div>
+    <div class="row"><span>텔레그램으로 받기<br><span class="small">관리자가 연결한 대화방</span></span><label class="sw"><input type="checkbox" id="stTg"><i></i></label></div>
   </div>
+
   <div class="panel">
-    <h2>알림 방식</h2>
-    <ul>
-      <li>매일 오전 8시(한국시간)에 새 논문을 모아 텔레그램·메일로 보냅니다. 없는 날은 "없음" 안내가 갑니다.</li>
-      <li>SCI·SCIE 저널(Clarivate 2025년 목록, 약 9,100종)에 실린 논문만 보냅니다.</li>
-      <li>프리프린트·정오표·코멘트는 제외, 한 번 보낸 논문은 다시 보내지 않습니다.</li>
-      <li>저널 온라인 게재 후 PubMed 등록까지 보통 0~수일 걸립니다.</li>
-    </ul>
-    <p class="small">조건(키워드)을 바꾸고 싶으면 관리자에게 알려 주세요. 이 화면의 <b>검색</b> 탭에서는 다른 키워드도 자유롭게 찾아볼 수 있습니다.</p>
+    <h2>⏰ 언제 보낼까요</h2>
+    <label class="opt"><input type="radio" name="mode" value="daily"> <b>매일 정해진 시각에 모아서</b></label>
+    <label class="opt"><input type="radio" name="mode" value="instant"> <b>새 논문이 나오면 바로</b> <span class="small">(1시간마다 확인)</span></label>
+    <div id="dailyBox">
+      <div class="row"><span>보내는 시각 (한국시간)</span><select id="stHour"></select></div>
+      <div class="small" style="margin:8px 0 6px">보내는 요일</div>
+      <div class="chips" id="stDays" style="flex-wrap:wrap"></div>
+      <div class="quick" style="margin-top:2px"><button type="button" data-days="0123456">매일</button><button type="button" data-days="01234">평일만</button><button type="button" data-days="024">월·수·금</button><button type="button" data-days="0">월요일만</button></div>
+      <div class="row"><span>새 논문이 없는 날에도 '없음' 안내 받기</span><label class="sw"><input type="checkbox" id="stEmpty"><i></i></label></div>
+    </div>
+    <p class="small" style="margin:10px 0 0">※ GitHub 예약 실행 특성상 정해진 시각보다 몇 분~수십 분 늦게 도착할 수 있습니다.</p>
+  </div>
+
+  <div class="panel">
+    <h2>📝 알림 내용</h2>
+    <div class="row"><span>초록 앞부분 함께 보내기</span><label class="sw"><input type="checkbox" id="stAbs"><i></i></label></div>
+    <div class="row"><span>SCI·SCIE 저널 논문만</span><label class="sw"><input type="checkbox" id="stSci"><i></i></label></div>
+    <div class="row"><span>한 번에 보낼 최대 논문 수</span><select id="stMax"><option>10</option><option>20</option><option>30</option><option>50</option></select></div>
+  </div>
+
+  <div class="panel">
+    <h2>🔑 키워드</h2>
+    <div class="small">필수 키워드 <b>그리고</b> 아래 주제 중 <b>하나 이상</b>이 제목·초록에 있으면 알림. 같은 칸의 단어는 쉼표로 구분(동의어).</div>
+    <div class="kw req">
+      <input id="kwReqName" aria-label="필수 키워드 이름">
+      <textarea id="kwReqTerms" rows="2" aria-label="필수 키워드 동의어"></textarea>
+    </div>
+    <div class="plus">＋ 주제 (하나 이상)</div>
+    <div id="kwTopics"></div>
+    <div class="bar" style="margin-top:8px"><button class="btn ghost" type="button" id="kwAdd">＋ 주제 추가</button><button class="btn ghost" type="button" id="kwTest">이 조건으로 최근 30일 확인</button></div>
+    <div class="small" id="kwTestOut"></div>
+  </div>
+
+  <div class="panel">
+    <h2>🔒 보안</h2>
+    <div class="small" style="margin-bottom:6px">보안코드 바꾸기 (저장하면 다른 기기도 새 코드로 다시 열어야 합니다)</div>
+    <div class="bar"><input type="password" id="newCode" placeholder="새 보안코드 (4자 이상, 바꿀 때만)" autocapitalize="off" autocomplete="new-password" style="flex:1 1 200px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;min-height:42px"></div>
+    <div class="small" style="margin:12px 0 6px">저장 권한 토큰 — <span id="tokState"></span></div>
+    <div class="bar"><input type="password" id="tokNew" placeholder="github_pat_… (바꿀 때만 입력)" autocomplete="off" style="flex:1 1 200px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;min-height:42px"></div>
+    <details class="small"><summary>토큰 만드는 법</summary>
+      <ol style="padding-left:18px;margin:6px 0">
+        <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → 새 토큰 만들기</a> (저장소 주인 계정으로 로그인)</li>
+        <li>Expiration: 1년 · Repository access: <b>Only select repositories → biopaper</b></li>
+        <li>Permissions → Repository: <b>Contents = Read and write</b>, <b>Actions = Read and write</b></li>
+        <li>Generate token → 복사해서 위 칸에 붙여넣고 저장</li>
+      </ol>
+    </details>
+  </div>
+
+  <div class="savebar">
+    <button class="btn" id="stSave" type="button">저장</button>
+    <button class="btn ghost" id="stTest" type="button">시험 메시지 보내기</button>
+    <div class="small" id="stMsg"></div>
   </div>
 </section>
 
@@ -211,26 +286,45 @@ async function eget(path, params, type = "json") {
   }
 }
 
+const REPO = "sbhong2008/biopaper", SPATH = "docs/settings.enc";
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function decrypt(code) {
-  const enc = await fetch("config.enc", {cache: "no-store"}).then(r => r.json());
+const tob64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+let SET = null, FILE = null, KRAW = null, CODE = "";
+async function loadFile() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/contents/${SPATH}?ref=main&t=${Date.now()}`, {cache: "no-store"});
+    if (r.ok) { const j = await r.json(); return {enc: JSON.parse(atob(j.content.replace(/\s/g, ""))), sha: j.sha}; }
+  } catch {}
+  return {enc: await fetch("settings.enc?t=" + Date.now(), {cache: "no-store"}).then(r => r.json()), sha: null};
+}
+async function passKey(code, salt, iter, use) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({name: "PBKDF2", salt: b64(enc.salt), iterations: enc.iter, hash: "SHA-256"},
-    base, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
-  const pt = await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(enc.iv)}, key, b64(enc.ct));
+  return crypto.subtle.deriveKey({name: "PBKDF2", salt, iterations: iter, hash: "SHA-256"}, base, {name: "AES-GCM", length: 256}, false, [use]);
+}
+async function decrypt(code) {
+  FILE = await loadFile();
+  const w = FILE.enc.wrap;
+  const pk = await passKey(code, b64(w.salt), w.iter, "decrypt");
+  KRAW = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(w.iv)}, pk, b64(w.ct)));
+  const dk = await crypto.subtle.importKey("raw", KRAW, "AES-GCM", false, ["decrypt"]);
+  const pt = await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(FILE.enc.iv)}, dk, b64(FILE.enc.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
 async function unlock(code, remember) {
-  try { CFG = await decrypt(code); }
+  try { SET = await decrypt(code); }
   catch { localStorage.removeItem("bp_code"); return false; }
+  CODE = code; CFG = SET.config;
   if (remember) localStorage.setItem("bp_code", code);
   SCIE = await fetch("scie_issn.txt").then(r => r.text()).then(t => new Set(t.split(/\s+/).filter(Boolean).map(s => s.toUpperCase())));
   $("lock").hidden = true; $("nav").hidden = false; $("main").hidden = false; $("logout").hidden = false;
-  $("hTitle").textContent = "🔬 " + CFG.required.name + " 논문 알림";
-  $("sAbName").textContent = CFG.required.name;
-  renderRule();
+  applyCfg();
+  fillSettings();
   loadFeed();
   return true;
+}
+function applyCfg() {
+  $("hTitle").textContent = "🔬 " + CFG.required.name + " 논문 알림";
+  $("sAbName").textContent = CFG.required.name;
 }
 $("lockForm").onsubmit = async e => {
   e.preventDefault();
@@ -410,7 +504,7 @@ $("sSci").onchange = () => lastSearch.length && drawSearch();
 $("sDays").onchange = () => $("sRange").classList.toggle("on", $("sDays").value === "custom");
 
 /* 기간 빠른 선택: 올해, 작년, 최근 2년 */
-document.querySelectorAll(".quick").forEach(box => {
+document.querySelectorAll(".quick[data-for]").forEach(box => {
   const y = new Date().getFullYear(), pf = box.dataset.for;
   const opts = [[`${y}년`, `${y}-01-01`, today()], [`${y - 1}년`, `${y - 1}-01-01`, `${y - 1}-12-31`],
                 [`${y - 2}년`, `${y - 2}-01-01`, `${y - 2}-12-31`], ["최근 2년", `${y - 2}-${today().slice(5)}`, today()]];
@@ -423,11 +517,128 @@ document.querySelectorAll(".quick").forEach(box => {
 });
 ["f", "s"].forEach(pf => { $(pf + "To").value = today(); $(pf + "From").value = `${new Date().getFullYear()}-01-01`; });
 
-/* ---------- 알림 조건 ---------- */
-function renderRule() {
-  $("rReq").innerHTML = `<b>${esc(CFG.required.name)}</b> <span class="small">(필수 · ${CFG.required.terms.map(esc).join(", ")})</span>`;
-  $("rTopics").innerHTML = "<ul>" + CFG.topics.map(t => `<li><b>${esc(t.name)}</b> <span class="small">— ${t.terms.map(esc).join(", ")}</span></li>`).join("") + "</ul>";
+/* ---------- 설정 ---------- */
+const WEEK = "월화수목금토일";
+let MAILS = [], DAYS = new Set();
+function fillSettings() {
+  const d = SET.delivery || {};
+  $("stEmail").checked = d.email_on !== false; $("stTg").checked = d.telegram_on !== false;
+  MAILS = [...(d.mail_to || [])]; drawMails();
+  document.querySelectorAll("[name=mode]").forEach(r => r.checked = r.value === (d.mode || "daily"));
+  $("stHour").innerHTML = [...Array(24).keys()].map(h => `<option value="${h}">${h < 12 ? "오전" : "오후"} ${h % 12 || 12}시 (${h}:00)</option>`).join("");
+  $("stHour").value = d.hour ?? 8;
+  DAYS = new Set(d.days ?? [0,1,2,3,4,5,6]); drawDays();
+  $("stEmpty").checked = d.send_empty !== false; $("stAbs").checked = !!d.abstract;
+  $("stSci").checked = CFG.sci_only !== false; $("stMax").value = String(d.max_items || 30);
+  $("kwReqName").value = CFG.required.name; $("kwReqTerms").value = CFG.required.terms.join(", ");
+  $("kwTopics").innerHTML = ""; CFG.topics.forEach(t => addTopic(t.name, t.terms.join(", ")));
+  $("tokState").innerHTML = SET.github_token ? "✅ 설정됨" : "⚠️ 없음 — 설정을 저장하려면 한 번 넣어 주세요";
+  $("newCode").value = ""; $("tokNew").value = ""; $("stMsg").textContent = "";
+  syncMode(); $("stEmail").onchange();
 }
+function drawMails() {
+  $("mailList").innerHTML = MAILS.map((m, i) => `<div class="mail"><span>${esc(m)}</span><button class="x" type="button" data-rm="${i}" aria-label="삭제">×</button></div>`).join("");
+  $("mailHint").hidden = MAILS.length > 0;
+}
+function drawDays() {
+  $("stDays").innerHTML = [...WEEK].map((w, i) => `<button type="button" class="chip" aria-pressed="${DAYS.has(i)}" data-day="${i}">${w}</button>`).join("");
+}
+function addTopic(name = "", terms = "") {
+  const d = document.createElement("div"); d.className = "kw topic";
+  d.innerHTML = `<input placeholder="주제 이름 (예: Biofilm)" value="${esc(name)}"><textarea rows="2" placeholder="찾을 단어, 쉼표로 구분 (예: biofilm, biofilms)">${esc(terms)}</textarea><button class="x" type="button" aria-label="주제 삭제">×</button>`;
+  d.querySelector(".x").onclick = () => d.remove();
+  $("kwTopics").appendChild(d);
+}
+const splitTerms = v => v.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+function syncMode() { $("dailyBox").hidden = document.querySelector("[name=mode]:checked")?.value === "instant"; }
+document.querySelectorAll("[name=mode]").forEach(r => r.onchange = syncMode);
+$("stEmail").onchange = () => $("mailBox").style.opacity = $("stEmail").checked ? 1 : .45;
+$("mailList").onclick = e => { const b = e.target.closest("[data-rm]"); if (b) { MAILS.splice(+b.dataset.rm, 1); drawMails(); } };
+$("mailAdd").onclick = () => {
+  const v = $("mailNew").value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { $("stMsg").textContent = "이메일 주소 형식을 확인해 주세요."; return; }
+  if (!MAILS.includes(v)) MAILS.push(v);
+  $("mailNew").value = ""; drawMails(); $("stMsg").textContent = "추가됨 — 아래 [저장]을 눌러야 반영됩니다.";
+};
+$("mailNew").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("mailAdd").click(); } };
+$("stDays").onclick = e => { const b = e.target.closest("[data-day]"); if (!b) return; const i = +b.dataset.day; DAYS.has(i) ? DAYS.delete(i) : DAYS.add(i); drawDays(); };
+document.querySelectorAll("[data-days]").forEach(b => b.onclick = () => { DAYS = new Set([...b.dataset.days].map(Number)); drawDays(); });
+$("kwAdd").onclick = () => addTopic();
+
+function readForm() {
+  const topics = [...document.querySelectorAll("#kwTopics .kw")].map(d => ({name: d.querySelector("input").value.trim(), terms: splitTerms(d.querySelector("textarea").value)}))
+    .filter(t => t.terms.length).map(t => ({name: t.name || t.terms[0], terms: t.terms}));
+  const reqTerms = splitTerms($("kwReqTerms").value);
+  if (!reqTerms.length) throw "필수 키워드를 하나 이상 넣어 주세요.";
+  if (!topics.length) throw "주제를 하나 이상 넣어 주세요.";
+  if (!DAYS.size) throw "보내는 요일을 하나 이상 골라 주세요.";
+  const config = {...CFG, required: {...CFG.required, name: $("kwReqName").value.trim() || reqTerms[0], terms: reqTerms}, topics, sci_only: $("stSci").checked};
+  const delivery = {...SET.delivery, mode: document.querySelector("[name=mode]:checked").value, hour: +$("stHour").value,
+    days: [...DAYS].sort(), send_empty: $("stEmpty").checked, email_on: $("stEmail").checked, mail_to: MAILS,
+    telegram_on: $("stTg").checked, abstract: $("stAbs").checked, max_items: +$("stMax").value};
+  return {...SET, config, delivery, github_token: $("tokNew").value.trim() || SET.github_token || ""};
+}
+
+$("kwTest").onclick = async () => {
+  let f; try { f = readForm(); } catch (m) { $("kwTestOut").textContent = m; return; }
+  const save = CFG; CFG = f.config;
+  $("kwTestOut").innerHTML = '<span class="spin"></span>확인 중…';
+  try {
+    const {list, count} = await fetchPapers(alertQuery(), {days: 30}, 200);
+    const sci = list.filter(p => p.sci).length;
+    $("kwTestOut").textContent = `최근 30일: PubMed ${count}건 중 SCI(E) ${sci}건이 이 조건에 해당합니다.`;
+  } catch { $("kwTestOut").textContent = "확인하지 못했습니다."; }
+  CFG = save;
+};
+
+async function api(method, path, token, body) {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {method,
+    headers: {Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
+    body: body ? JSON.stringify(body) : undefined});
+  if (!r.ok) throw r.status;
+  return r.status === 204 ? {} : r.json();
+}
+$("stSave").onclick = async () => {
+  let next; try { next = readForm(); } catch (m) { $("stMsg").textContent = "⚠️ " + m; return; }
+  const token = next.github_token;
+  if (!token) { $("stMsg").textContent = "⚠️ 저장 권한 토큰이 없습니다. 🔒 보안 칸에 토큰을 넣어 주세요."; $("tokNew").focus(); return; }
+  const nc = $("newCode").value.trim();
+  if (nc && nc.length < 4) { $("stMsg").textContent = "⚠️ 새 보안코드는 4자 이상으로 해 주세요."; return; }
+  $("stMsg").innerHTML = '<span class="spin"></span>저장 중…';
+  try {
+    let wrap = FILE.enc.wrap;
+    if (nc) {
+      const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+      const pk = await passKey(nc, salt, 1000000, "encrypt");
+      wrap = {iter: 1000000, salt: tob64(salt), iv: tob64(iv), ct: tob64(await crypto.subtle.encrypt({name: "AES-GCM", iv}, pk, KRAW))};
+    }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const dk = await crypto.subtle.importKey("raw", KRAW, "AES-GCM", false, ["encrypt"]);
+    const ct = tob64(await crypto.subtle.encrypt({name: "AES-GCM", iv}, dk, new TextEncoder().encode(JSON.stringify(next))));
+    const enc = {v: 2, wrap, iv: tob64(iv), ct};
+    let sha = FILE.sha;
+    if (!sha) sha = (await api("GET", `contents/${SPATH}?ref=main`, token)).sha;
+    const put = b => api("PUT", `contents/${SPATH}`, token, {message: "설정 변경 (대시보드)", content: btoa(JSON.stringify(enc)), sha: b, branch: "main"});
+    let res;
+    try { res = await put(sha); }
+    catch (e) { if (e !== 409 && e !== 422) throw e; res = await put((await api("GET", `contents/${SPATH}?ref=main`, token)).sha); }
+    FILE = {enc, sha: res.content.sha}; SET = next; CFG = next.config;
+    if (nc) { CODE = nc; if (localStorage.getItem("bp_code")) localStorage.setItem("bp_code", nc); }
+    applyCfg(); fillSettings(); loadFeed();
+    $("stMsg").textContent = "✅ 저장했습니다." + (nc ? " 새 보안코드를 받는 분들께 알려 주세요." : "");
+  } catch (e) {
+    $("stMsg").textContent = e === 401 || e === 403 || e === 404 ? "⚠️ 토큰 권한이 없거나 만료되었습니다. 새 토큰을 넣어 주세요." : "⚠️ 저장하지 못했습니다 (" + e + "). 잠시 후 다시 시도해 주세요.";
+  }
+};
+$("stTest").onclick = async () => {
+  const token = $("tokNew").value.trim() || SET.github_token;
+  if (!token) { $("stMsg").textContent = "⚠️ 저장 권한 토큰이 필요합니다."; return; }
+  $("stMsg").innerHTML = '<span class="spin"></span>요청 중…';
+  try {
+    await api("POST", "actions/workflows/alert.yml/dispatches", token, {ref: "main", inputs: {mode: "test"}});
+    $("stMsg").textContent = "✅ 시험 메시지를 요청했습니다. 1~2분 안에 저장된 설정의 메일·텔레그램으로 도착합니다.";
+  } catch (e) { $("stMsg").textContent = "⚠️ 요청하지 못했습니다 (" + e + "). 토큰에 Actions 권한이 있는지 확인해 주세요."; }
+};
 
 /* ---------- 탭 ---------- */
 document.querySelectorAll("nav [data-tab]").forEach(b => b.onclick = () => {

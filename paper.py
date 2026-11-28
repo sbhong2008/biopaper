@@ -1,34 +1,54 @@
 #!/usr/bin/env python3
-"""biopaper — SCI/SCIE 논문 키워드 알림 (표준 라이브러리만 사용)
+"""biopaper — SCI/SCIE 논문 키워드 알림
 
 PubMed에 새로 등록된 논문 중
   [필수 키워드] AND [주제 키워드 1개 이상]  이고  SCIE 저널(ISSN 목록)인 것만
-텔레그램·이메일로 보냅니다. 조건은 config.json 에서 바꿉니다.
+텔레그램·이메일로 보냅니다.
+
+설정(키워드·받는 메일·발송 시각 등)은 대시보드 '설정' 탭에서 바꾸며
+docs/settings.enc 에 암호화되어 저장됩니다 (해독 키 = Secret SETTINGS_KEY).
 
 사용:
-  python3 paper.py run            새 논문 확인 → 알림 발송 (GitHub Actions가 1시간마다 실행)
-  python3 paper.py run --dry      발송·기록 없이 미리보기
-  python3 paper.py daily          하루 1회 알림 (새 논문 없으면 '없음' 안내도 발송)
-  python3 paper.py init           현재까지 나온 논문은 '본 것'으로 처리 (첫 설치 때 폭탄 알림 방지)
-  python3 paper.py search 30      최근 30일 검색 결과를 화면에 표시 (발송 없음)
-  python3 paper.py test           알림 채널 연결 시험 메시지 발송
+  python3 paper.py auto           GitHub Actions가 1시간마다 실행 — 설정한 시각/방식에 맞으면 발송
+  python3 paper.py daily          지금 바로 일일 알림 발송
+  python3 paper.py run            새 논문이 있을 때만 발송
+  python3 paper.py <명령> --dry    발송·기록 없이 미리보기
+  python3 paper.py search 30      최근 30일 검색 결과 표시 (발송 없음)
+  python3 paper.py test           알림 연결 시험 메시지
+  python3 paper.py show           현재 설정 요약 보기
 
-환경변수(.env 또는 GitHub Secrets) — 없는 채널은 건너뜀:
-  TG_TOKEN, TG_CHAT_ID            텔레그램 (TG_CHAT_ID는 쉼표로 여러 명 가능)
-  SMTP_USER, SMTP_PASS, MAIL_TO   Gmail 앱 비밀번호, MAIL_TO는 쉼표로 여러 명 가능
-  NCBI_API_KEY                    (선택) PubMed 호출 한도 상향
-  CONFIG_JSON                     (GitHub) 알림 조건 — config.json 내용 그대로
+환경변수(.env 또는 GitHub Secrets):
+  SETTINGS_KEY                    settings.enc 해독 키
+  TG_TOKEN, TG_CHAT_ID            텔레그램
+  SMTP_USER, SMTP_PASS            보내는 Gmail(앱 비밀번호)
+  MAIL_TO                         설정에 받는 메일이 비어 있을 때의 기본 주소
+  CONFIG_JSON                     settings.enc가 없을 때 쓰는 예비 키워드 조건
 """
-import hashlib, json, os, re, smtplib, sys, time, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, smtplib, sys, time, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from email.mime.text import MIMEText
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
+SETTINGS = os.path.join(HERE, "docs", "settings.enc")
 SEEN = os.path.join(HERE, "data", "seen.json")
+STATE = os.path.join(HERE, "data", "state.json")
 ISSN = os.path.join(HERE, "docs", "scie_issn.txt")
 EU = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 KST = timezone(timedelta(hours=9))
+WEEK = "월화수목금토일"
+
+DEFAULT_DELIVERY = {
+    "mode": "daily",          # daily = 매일 정해진 시각 1회, instant = 새 논문 나오면 1시간 안에
+    "hour": 8,                # 발송 시각 (한국시간 0~23)
+    "days": [0, 1, 2, 3, 4, 5, 6],  # 발송 요일 (0=월 … 6=일)
+    "send_empty": True,       # 새 논문이 없을 때도 '없음' 안내
+    "email_on": True,
+    "mail_to": [],            # 비어 있으면 Secret MAIL_TO 사용
+    "telegram_on": True,
+    "abstract": False,        # 알림에 초록 앞부분 포함
+    "max_items": 30,          # 한 번에 보낼 최대 논문 수
+}
 
 
 def load_env():
@@ -44,8 +64,37 @@ load_env()
 E = lambda k: (os.environ.get(k) or "").strip()
 
 
+# ---------------- 설정 ----------------
+def load_settings():
+    """settings.enc(대시보드에서 저장) → 없으면 CONFIG_JSON/config.json + 기본 발송 설정"""
+    if E("SETTINGS_KEY") and os.path.exists(SETTINGS):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        enc = json.load(open(SETTINGS, encoding="utf-8"))
+        key = base64.b64decode(E("SETTINGS_KEY"))
+        s = json.loads(AESGCM(key).decrypt(base64.b64decode(enc["iv"]), base64.b64decode(enc["ct"]), None))
+    else:
+        cfg = json.loads(E("CONFIG_JSON")) if E("CONFIG_JSON") else json.load(open(CONFIG, encoding="utf-8"))
+        s = {"config": cfg, "delivery": {}}
+    s["delivery"] = {**DEFAULT_DELIVERY, **s.get("delivery", {})}
+    return s
+
+
+def key(pmid):
+    # 공개 저장소에 논문 번호가 그대로 남지 않도록 해시로 기록
+    return hashlib.sha256(("biopaper:" + pmid).encode()).hexdigest()[:16]
+
+
+def jload(p, default):
+    return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else default
+
+
+def jsave(p, obj):
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=0, ensure_ascii=False)
+
+
 # ---------------- PubMed ----------------
-def eutils(path, params):
+def eutils(path, params, as_json=True):
     params = dict(params, tool="biopaper")
     if E("NCBI_API_KEY"):
         params["api_key"] = E("NCBI_API_KEY")
@@ -53,7 +102,8 @@ def eutils(path, params):
     for i in range(4):
         try:
             with urllib.request.urlopen(urllib.request.Request(EU + path, data, {"User-Agent": "biopaper/1.0"}), timeout=60) as r:
-                return json.loads(r.read().decode("utf-8", "replace"))
+                b = r.read().decode("utf-8", "replace")
+                return json.loads(b) if as_json else b
         except Exception:
             if i == 3:
                 raise
@@ -67,11 +117,10 @@ def group_query(terms):
 
 
 def build_query(cfg):
-    req = cfg["required"]["terms"]
-    q_req = group_query(req)
+    q_req = group_query(cfg["required"]["terms"])
     if cfg["required"].get("mesh"):  # MeSH 색인도 포함
         q_req = q_req[:-1] + f' OR "{cfg["required"]["mesh"]}"[mh])'
-    q_topic = "(" + " OR ".join(group_query(t["terms"]) for t in cfg["topics"]) + ")"
+    q_topic = "(" + " OR ".join(group_query(t["terms"]) for t in cfg["topics"] if t.get("terms")) + ")"
     return f"{q_req} AND {q_topic}"
 
 
@@ -88,29 +137,23 @@ def fetch(cfg, days):
     out = []
     for i in range(0, len(ids), 200):
         s = eutils("esummary.fcgi", {"db": "pubmed", "id": ",".join(ids[i:i + 200]), "retmode": "json"})["result"]
-        for pmid in ids[i:i + 200]:
-            if pmid in s:
-                out.append(s[pmid])
+        out += [s[p] for p in ids[i:i + 200] if p in s]
     return out
 
 
 def abstracts(pmids):
-    """제목·초록 텍스트(주제 키워드 판정용). efetch XML에서 추출."""
+    """{pmid: (제목+초록, 초록)}"""
     res = {}
     for i in range(0, len(pmids), 100):
-        params = {"db": "pubmed", "id": ",".join(pmids[i:i + 100]), "rettype": "abstract", "retmode": "xml"}
-        if E("NCBI_API_KEY"):
-            params["api_key"] = E("NCBI_API_KEY")
-        data = urllib.parse.urlencode(dict(params, tool="biopaper")).encode()
-        with urllib.request.urlopen(urllib.request.Request(EU + "efetch.fcgi", data, {"User-Agent": "biopaper/1.0"}), timeout=60) as r:
-            xml = r.read().decode("utf-8", "replace")
-        time.sleep(0.4)
+        xml = eutils("efetch.fcgi", {"db": "pubmed", "id": ",".join(pmids[i:i + 100]), "retmode": "xml"}, as_json=False)
         for art in re.findall(r"<PubmedArticle>.*?</PubmedArticle>", xml, re.S):
-            m = re.search(r'<PMID[^>]*>(\d+)</PMID>', art)
+            m = re.search(r"<PMID[^>]*>(\d+)</PMID>", art)
             if not m:
                 continue
-            parts = re.findall(r"<(?:ArticleTitle|AbstractText)[^>]*>(.*?)</(?:ArticleTitle|AbstractText)>", art, re.S)
-            res[m.group(1)] = re.sub(r"<[^>]+>", "", " ".join(parts))
+            t = " ".join(re.findall(r"<ArticleTitle[^>]*>(.*?)</ArticleTitle>", art, re.S))
+            a = " ".join(re.findall(r"<AbstractText[^>]*>(.*?)</AbstractText>", art, re.S))
+            clean = lambda x: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", x)).strip()
+            res[m.group(1)] = (clean(t + " " + a), clean(a))
     return res
 
 
@@ -121,7 +164,7 @@ def load_issn():
 
 def matched_topics(cfg, text):
     t = text.lower()
-    return [tp["name"] for tp in cfg["topics"] if any(term.lower() in t for term in tp["terms"])]
+    return [tp["name"] for tp in cfg["topics"] if any(term.lower() in t for term in tp.get("terms", []))]
 
 
 def select(cfg, days):
@@ -130,35 +173,37 @@ def select(cfg, days):
     texts = abstracts([d["uid"] for d in docs]) if docs else {}
     out, skipped = [], 0
     for d in docs:
-        types = d.get("pubtype", [])
-        if any(x in cfg.get("exclude_types", []) for x in types):
+        if any(x in cfg.get("exclude_types", []) for x in d.get("pubtype", [])):
             continue
         issns = {x.upper() for x in (d.get("issn"), d.get("essn")) if x}
-        sci = bool(issns & scie)
-        if cfg.get("sci_only", True) and not sci:
+        if cfg.get("sci_only", True) and not issns & scie:
             skipped += 1
             continue
-        topics = matched_topics(cfg, texts.get(d["uid"], d.get("title", "")))
+        full, ab = texts.get(d["uid"], (d.get("title", ""), ""))
         doi = next((a["value"] for a in d.get("articleids", []) if a.get("idtype") == "doi"), "")
         au = [a["name"] for a in d.get("authors", [])]
         out.append({
-            "pmid": d["uid"], "doi": doi,
+            "pmid": d["uid"], "doi": doi, "abstract": ab,
             "title": re.sub(r"<[^>]+>", "", d.get("title", "")).strip(),
             "journal": d.get("fulljournalname") or d.get("source", ""),
             "authors": ", ".join(au[:3]) + (" et al." if len(au) > 3 else ""),
-            "date": d.get("pubdate", ""), "topics": topics or ["(MeSH 색인)"],
+            "date": d.get("pubdate", ""), "topics": matched_topics(cfg, full) or ["(MeSH 색인)"],
             "url": f"https://pubmed.ncbi.nlm.nih.gov/{d['uid']}/",
         })
     return out, len(docs), skipped
 
 
 # ---------------- 발송 ----------------
-def fmt(p):
-    return (f"📄 {p['title']}\n"
-            f"🏷 {cfg_req_name} + {', '.join(p['topics'])}\n"
-            f"📰 {p['journal']} ({p['date']})\n"
-            f"👥 {p['authors']}\n"
-            f"🔗 {p['url']}" + (f"\nDOI: {p['doi']}" if p["doi"] else ""))
+def fmt(p, req_name, with_abs):
+    s = (f"📄 {p['title']}\n"
+         f"🏷 {req_name} + {', '.join(p['topics'])}\n"
+         f"📰 {p['journal']} ({p['date']})\n"
+         f"👥 {p['authors']}\n"
+         f"🔗 {p['url']}" + (f"\nDOI: {p['doi']}" if p["doi"] else ""))
+    if with_abs and p["abstract"]:
+        a = p["abstract"]
+        s += "\n📝 " + (a[:350].rsplit(" ", 1)[0] + " …" if len(a) > 350 else a)
+    return s
 
 
 def telegram(text):
@@ -180,9 +225,8 @@ def telegram(text):
     return ok
 
 
-def mail(subject, text):
+def mail(subject, text, to):
     user, pw = E("SMTP_USER"), E("SMTP_PASS").replace(" ", "")
-    to = [x.strip() for x in E("MAIL_TO").split(",") if x.strip()]
     if not (user and pw and to):
         return None
     m = MIMEText(text, _charset="utf-8")
@@ -192,7 +236,7 @@ def mail(subject, text):
             s.starttls()
             s.login(user, pw)
             s.send_message(m, to_addrs=to)
-        print("메일 발송 완료")
+        print(f"메일 발송 완료 ({len(to)}명)")
         return True
     except smtplib.SMTPAuthenticationError:
         print("메일 실패: 로그인 거부 → Gmail 앱 비밀번호(16자) 확인")
@@ -201,100 +245,107 @@ def mail(subject, text):
     return False
 
 
-def notify(subject, text):
-    r = [telegram(text), mail(subject, text)]
-    if r == [None, None]:
-        print("알림 채널 미설정 (TG_TOKEN/TG_CHAT_ID 또는 SMTP_USER/SMTP_PASS/MAIL_TO 필요)")
+def notify(dl, subject, text):
+    r = []
+    if dl["telegram_on"]:
+        r.append(telegram(text))
+    if dl["email_on"]:
+        to = [x.strip() for x in dl["mail_to"] if x.strip()] or [x.strip() for x in E("MAIL_TO").split(",") if x.strip()]
+        r.append(mail(subject, text, to))
+    if not any(x is not None for x in r):
+        print("켜진 알림 채널이 없거나 미설정")
     return any(r)
 
 
 # ---------------- 실행 ----------------
-def load_cfg():
-    # GitHub에서는 Secret CONFIG_JSON, 로컬에서는 config.json(저장소에 올리지 않음)
-    if E("CONFIG_JSON"):
-        return json.loads(E("CONFIG_JSON"))
-    return json.load(open(CONFIG, encoding="utf-8"))
-
-
-def key(pmid):
-    # 공개 저장소에 논문 번호가 그대로 남지 않도록 해시로 기록
-    return hashlib.sha256(("biopaper:" + pmid).encode()).hexdigest()[:16]
-
-
-def load_seen():
-    return json.load(open(SEEN, encoding="utf-8")) if os.path.exists(SEEN) else {}
-
-
-def save_seen(seen):
-    cut = (date.today() - timedelta(days=180)).isoformat()
-    seen = {k: v for k, v in seen.items() if v >= cut}
-    with open(SEEN, "w", encoding="utf-8") as f:
-        json.dump(dict(sorted(seen.items())), f, indent=0)
-
-
-def run(dry=False, init=False, daily=False):
-    cfg = load_cfg()
-    global cfg_req_name
-    cfg_req_name = cfg["required"]["name"]
-    seen = load_seen()
-    papers, total, skipped = select(cfg, 30 if init else cfg.get("lookback_days", 3))
+def run(daily=False, dry=False):
+    st = load_settings()
+    cfg, dl = st["config"], st["delivery"]
+    req = cfg["required"]["name"]
+    seen = jload(SEEN, {})
+    papers, total, skipped = select(cfg, cfg.get("lookback_days", 3))
     new = [p for p in papers if key(p["pmid"]) not in seen]
-    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M KST")
-    print(f"[{now}] PubMed 검색 {total}건 → 비SCIE 제외 {skipped}건 → SCIE {len(papers)}건, 새 논문 {len(new)}건")
-    if init:
-        for p in papers:
-            seen[key(p["pmid"])] = date.today().isoformat()
-        save_seen(seen)
-        print(f"초기화: {len(papers)}건을 본 것으로 기록")
-        return
+    now = datetime.now(KST)
+    print(f"[{now:%Y-%m-%d %H:%M} KST] PubMed 검색 {total}건 → 비SCIE 제외 {skipped}건 → SCIE {len(papers)}건, 새 논문 {len(new)}건")
     link = f"\n\n🖥 대시보드: {E('DASHBOARD_URL')}" if E("DASHBOARD_URL") else ""
-    today = datetime.now(KST).strftime("%m/%d")
+    day = f"{now:%m/%d}({WEEK[now.weekday()]})"
     if not new:
-        if not daily:
-            return
-        head = f"📅 {today} 논문 알림 — 새 SCI(E) 논문 없음"
-        text = f"{head}\n{cfg_req_name} 관련 조건에 맞는 새 논문이 지난 알림 이후 없었습니다." + link
+        if not (daily and dl["send_empty"]):
+            return True
+        head = f"📅 {day} 논문 알림 — 새 SCI(E) 논문 없음"
+        text = f"{head}\n{req} 관련 조건에 맞는 새 논문이 지난 알림 이후 없었습니다." + link
         if dry:
             print("\n" + text)
-        else:
-            notify(f"[biopaper] {head}", text)
-        return
-    head = (f"📅 {today} 논문 알림 — 새 SCI(E) 논문 {len(new)}건" if daily
-            else f"🔬 새 SCI(E) 논문 {len(new)}건 — {cfg_req_name}")
-    text = head + "\n\n" + "\n\n".join(fmt(p) for p in new) + link
+            return True
+        return notify(dl, f"[biopaper] {head}", text)
+    shown = new[: int(dl["max_items"])]
+    head = f"📅 {day} 논문 알림 — 새 SCI(E) 논문 {len(new)}건" if daily else f"🔬 새 SCI(E) 논문 {len(new)}건 — {req}"
+    text = head + "\n\n" + "\n\n".join(fmt(p, req, dl["abstract"]) for p in shown)
+    if len(new) > len(shown):
+        text += f"\n\n…외 {len(new) - len(shown)}건은 대시보드에서 확인하세요."
+    text += link
     if dry:
         print("\n" + text)
-        return
-    if notify(f"[biopaper] {head}", text):
+        return True
+    if notify(dl, f"[biopaper] {head}", text):
         for p in new:
             seen[key(p["pmid"])] = date.today().isoformat()
-        save_seen(seen)
-    else:
-        sys.exit("발송 실패 — 다음 실행 때 다시 보냅니다")
+        cut = (date.today() - timedelta(days=180)).isoformat()
+        jsave(SEEN, dict(sorted((k, v) for k, v in seen.items() if v >= cut)))
+        return True
+    sys.exit("발송 실패 — 다음 실행 때 다시 보냅니다")
 
 
-cfg_req_name = ""
+def auto(dry=False):
+    """1시간마다 호출 — 설정한 방식·시각·요일에 맞을 때만 발송"""
+    dl = load_settings()["delivery"]
+    now = datetime.now(KST)
+    if dl["mode"] == "instant":
+        print("방식: 새 논문 나오면 바로")
+        return run(daily=False, dry=dry)
+    state = jload(STATE, {})
+    today = now.date().isoformat()
+    why = ("오늘 이미 발송" if state.get("last_daily") == today else
+           "발송 요일 아님" if now.weekday() not in dl["days"] else
+           f"발송 시각({dl['hour']}시) 전" if now.hour < int(dl["hour"]) else "")
+    if why:
+        print(f"[{now:%Y-%m-%d %H:%M} KST] 대기 — {why}")
+        return
+    if run(daily=True, dry=dry) and not dry:
+        state["last_daily"] = today
+        jsave(STATE, state)
+
+
+def show():
+    s = load_settings()
+    c, d = s["config"], s["delivery"]
+    print("필수:", c["required"]["name"], c["required"]["terms"])
+    for t in c["topics"]:
+        print(" 주제:", t["name"], t["terms"])
+    print("방식:", "매일 1회" if d["mode"] == "daily" else "새 논문 즉시", f"{d['hour']}시", "요일:", "".join(WEEK[i] for i in d["days"]))
+    print("메일:", d["email_on"], f"{len(d['mail_to'])}개 주소" if d["mail_to"] else "(기본 주소)", "/ 텔레그램:", d["telegram_on"],
+          "/ 없음 안내:", d["send_empty"], "/ 초록:", d["abstract"])
 
 
 def main():
     a = sys.argv[1:]
-    cmd = a[0] if a else "-h"
-    if cmd == "run":
-        run(dry="--dry" in a, daily="--daily" in a)
+    cmd, dry = (a[0] if a else "-h"), "--dry" in a
+    if cmd == "auto":
+        auto(dry)
     elif cmd == "daily":
-        run(dry="--dry" in a, daily=True)
-    elif cmd == "init":
-        run(init=True)
+        run(daily=True, dry=dry)
+    elif cmd == "run":
+        run(daily=False, dry=dry)
     elif cmd == "search":
-        global cfg_req_name
-        cfg = load_cfg()
-        cfg_req_name = cfg["required"]["name"]
-        papers, total, skipped = select(cfg, int(a[1]) if len(a) > 1 else 30)
+        st = load_settings()
+        papers, total, skipped = select(st["config"], int(a[1]) if len(a) > 1 and a[1].isdigit() else 30)
         for p in papers:
-            print(fmt(p) + "\n")
+            print(fmt(p, st["config"]["required"]["name"], True) + "\n")
         print(f"PubMed {total}건 중 SCIE {len(papers)}건 (비SCIE {skipped}건 제외)")
     elif cmd == "test":
-        notify("[biopaper] 연결 시험", "✅ biopaper 알림 연결 시험 메시지입니다.")
+        notify(load_settings()["delivery"], "[biopaper] 연결 시험", "✅ biopaper 알림 연결 시험 메시지입니다.")
+    elif cmd == "show":
+        show()
     else:
         print(__doc__)
 
