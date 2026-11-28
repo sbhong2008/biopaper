@@ -1,14 +1,14 @@
 name: paper-alert
 on:
   schedule:
-    - cron: "23 * * * *"   # 매시 23분(UTC) = 1시간마다
+    - cron: "0 23 * * *"   # 매일 23:00 UTC = 한국시간 오전 8시
   workflow_dispatch:
     inputs:
       mode:
-        description: "run=새 논문 확인, test=연결 시험 메시지"
-        default: run
+        description: "daily=매일 알림(없으면 없음 안내), run=새 논문 있을 때만, test=연결 시험"
+        default: daily
         type: choice
-        options: [run, test]
+        options: [daily, run, test]
 permissions:
   contents: write
 concurrency: paper-alert
@@ -29,7 +29,8 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
           NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
           CONFIG_JSON: ${{ secrets.CONFIG_JSON }}
-        run: python paper.py ${{ inputs.mode || 'run' }}
+          DASHBOARD_URL: https://sbhong2008.github.io/biopaper/
+        run: python paper.py ${{ inputs.mode || 'daily' }}
       - name: 본 논문 기록 저장
         run: |
           git config user.name "biopaper-bot"

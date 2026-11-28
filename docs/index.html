@@ -50,6 +50,12 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 @media (prefers-color-scheme:dark){.chip[aria-pressed=true]{color:#0b1f1d}}
 .chip b{font-weight:700;margin-left:4px;opacity:.8}
+.range{display:none;gap:6px;align-items:center;flex-wrap:wrap;width:100%}
+.range.on{display:flex}
+.range input[type=date]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px;flex:1 1 140px}
+.quick{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+.quick button{font:inherit;font-size:13.5px;border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:8px;padding:5px 10px;cursor:pointer}
+.more{display:block;margin:14px auto 0;min-width:200px}
 .status{font-size:14px;color:var(--sub);margin:4px 2px 12px}
 .list{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 @media (min-width:900px){.list.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
@@ -116,17 +122,27 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 <section id="feed">
   <div class="bar">
     <select id="fDays" aria-label="기간">
+      <option value="1">최근 1일</option>
       <option value="7">최근 7일</option>
       <option value="30" selected>최근 30일</option>
       <option value="90">최근 3개월</option>
       <option value="365">최근 1년</option>
+      <option value="1825">최근 5년</option>
+      <option value="0">전체 기간</option>
+      <option value="custom">📅 기간 직접 지정</option>
     </select>
     <label class="chk"><input type="checkbox" id="fSci" checked> SCI(E)만</label>
     <button class="btn ghost" id="fReload">새로고침</button>
+    <div class="range" id="fRange">
+      <input type="date" id="fFrom" aria-label="시작일"> ~ <input type="date" id="fTo" aria-label="종료일">
+      <button class="btn" id="fGo">조회</button>
+      <div class="quick" data-for="f"></div>
+    </div>
   </div>
   <div class="chips" id="fChips"></div>
   <div class="status" id="fStatus"></div>
   <div class="list two" id="fList"></div>
+  <button class="btn ghost more" id="fMore" hidden>더 보기</button>
 </section>
 
 <section id="search" hidden>
@@ -136,16 +152,23 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
   </form>
   <div class="bar">
     <select id="sDays" aria-label="기간">
+      <option value="7">최근 7일</option>
       <option value="30">최근 30일</option>
       <option value="365" selected>최근 1년</option>
       <option value="1825">최근 5년</option>
       <option value="0">전체 기간</option>
+      <option value="custom">📅 기간 직접 지정</option>
     </select>
     <label class="chk"><input type="checkbox" id="sAb" checked> <span id="sAbName">필수 키워드</span> 포함</label>
     <label class="chk"><input type="checkbox" id="sSci" checked> SCI(E)만</label>
+    <div class="range" id="sRange">
+      <input type="date" id="sFrom" aria-label="시작일"> ~ <input type="date" id="sTo" aria-label="종료일">
+      <div class="quick" data-for="s"></div>
+    </div>
   </div>
   <div class="status" id="sStatus">검색어를 입력하세요. 여러 단어는 모두 포함된 논문을 찾습니다.</div>
   <div class="list two" id="sList"></div>
+  <button class="btn ghost more" id="sMore" hidden>더 보기</button>
 </section>
 
 <section id="rule" hidden>
@@ -158,7 +181,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
   <div class="panel">
     <h2>알림 방식</h2>
     <ul>
-      <li>1시간마다 PubMed 신규 등록 논문을 확인합니다.</li>
+      <li>매일 오전 8시(한국시간)에 새 논문을 모아 텔레그램·메일로 보냅니다. 없는 날은 "없음" 안내가 갑니다.</li>
       <li>SCI·SCIE 저널(Clarivate 2025년 목록, 약 9,100종)에 실린 논문만 보냅니다.</li>
       <li>프리프린트·정오표·코멘트는 제외, 한 번 보낸 논문은 다시 보내지 않습니다.</li>
       <li>저널 온라인 게재 후 PubMed 등록까지 보통 0~수일 걸립니다.</li>
@@ -234,9 +257,22 @@ function topicsOf(text) {
   return CFG.topics.filter(tp => tp.terms.some(w => t.includes(w.toLowerCase()))).map(tp => tp.name);
 }
 
-async function fetchPapers(term, days, max = 200) {
-  const p = {db: "pubmed", term, retmode: "json", retmax: max, sort: "pub_date"};
-  if (+days) Object.assign(p, {datetype: "edat", reldate: days});
+/* 기간: 최근 N일 = PubMed 등록일 기준, 직접 지정 = 출판일 기준 */
+function period(prefix) {
+  const v = $(prefix + "Days").value;
+  if (v !== "custom") return +v ? {days: +v} : {};
+  const f = $(prefix + "From").value, t = $(prefix + "To").value;
+  return {from: f || "1900-01-01", to: t || today()};
+}
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function periodText(pr) {
+  if (pr.from) return `${pr.from} ~ ${pr.to} 출판`;
+  return pr.days ? `최근 ${pr.days}일 등록` : "전체 기간";
+}
+async function fetchPapers(term, pr, max = 200, start = 0) {
+  const p = {db: "pubmed", term, retmode: "json", retmax: max, retstart: start, sort: "pub_date"};
+  if (pr.days) Object.assign(p, {datetype: "edat", reldate: pr.days});
+  if (pr.from) Object.assign(p, {datetype: "pdat", mindate: pr.from.replace(/-/g, "/"), maxdate: pr.to.replace(/-/g, "/")});
   const s = (await eget("esearch.fcgi", p)).esearchresult;
   const ids = s.idlist || [];
   if (!ids.length) return {list: [], count: +s.count || 0};
@@ -302,12 +338,14 @@ document.addEventListener("click", e => {
 });
 
 /* ---------- 새 논문 ---------- */
-async function loadFeed() {
+let feedPr = {}, feedCount = 0, feedStart = 0;
+async function loadFeed(more = false) {
+  if (!more) { feedPr = period("f"); feedData = []; feedStart = 0; $("fList").innerHTML = ""; }
+  $("fMore").hidden = true;
   $("fStatus").innerHTML = '<span class="spin"></span>PubMed에서 불러오는 중…';
-  $("fList").innerHTML = "";
   try {
-    const {list} = await fetchPapers(alertQuery(), $("fDays").value, 300);
-    feedData = list;
+    const {list, count} = await fetchPapers(alertQuery(), feedPr, 200, feedStart);
+    feedData = feedData.concat(list); feedCount = count; feedStart += 200;
     drawFeed();
   } catch (e) {
     $("fStatus").textContent = "불러오지 못했습니다. 잠시 후 새로고침을 눌러 주세요.";
@@ -324,42 +362,66 @@ function drawFeed() {
   }).join("");
   const shown = feedTopic === "전체" ? base : base.filter(p => p.topics.includes(feedTopic));
   const hidden = feedData.length - base.length;
-  $("fStatus").textContent = `${shown.length}건` + (sciOnly && hidden ? ` · 비SCIE ${hidden}건 숨김` : "") + " · 최신 등록순";
+  $("fStatus").textContent = `${periodText(feedPr)} · ${shown.length}건` + (sciOnly && hidden ? ` · 비SCIE ${hidden}건 숨김` : "") + (feedCount > feedStart ? ` · PubMed 전체 ${feedCount.toLocaleString()}건 중 ${feedStart}건 확인` : "") + " · 최신순";
+  $("fMore").hidden = !(feedCount > feedStart);
   $("fList").innerHTML = shown.length ? shown.map(card).join("") : '<div class="empty">이 기간에 해당하는 논문이 없습니다.<br>기간을 늘려 보세요.</div>';
 }
 $("fChips").addEventListener("click", e => {
   const c = e.target.closest("[data-topic]"); if (!c) return;
   feedTopic = c.dataset.topic; drawFeed();
 });
-$("fDays").onchange = loadFeed;
-$("fReload").onclick = loadFeed;
+$("fDays").onchange = () => { const c = $("fDays").value === "custom"; $("fRange").classList.toggle("on", c); if (!c) loadFeed(); };
+$("fGo").onclick = () => loadFeed();
+$("fReload").onclick = () => loadFeed();
+$("fMore").onclick = () => loadFeed(true);
 $("fSci").onchange = drawFeed;
 
 /* ---------- 검색 ---------- */
-let lastSearch = [];
-$("sForm").onsubmit = async e => {
-  e.preventDefault();
-  const q = $("sQ").value.trim();
-  if (!q) return;
-  $("sQ").blur();
-  let term = q.split(/\s+/).length > 1 && !/["\[\]()]|\b(AND|OR|NOT)\b/.test(q) ? q.split(/\s+/).join(" AND ") : q;
-  if ($("sAb").checked) term = `(${term}) AND ${reqQuery()}`;
+let lastSearch = [], sTerm = "", sPr = {}, sCount = 0, sStart = 0;
+async function runSearch(more = false) {
+  if (!more) {
+    const q = $("sQ").value.trim();
+    if (!q) { $("sQ").focus(); return; }
+    $("sQ").blur();
+    sTerm = q.split(/\s+/).length > 1 && !/["\[\]()]|\b(AND|OR|NOT)\b/.test(q) ? q.split(/\s+/).join(" AND ") : q;
+    if ($("sAb").checked) sTerm = `(${sTerm}) AND ${reqQuery()}`;
+    sPr = period("s"); lastSearch = []; sStart = 0; $("sList").innerHTML = "";
+  }
+  $("sMore").hidden = true;
   $("sStatus").innerHTML = '<span class="spin"></span>검색 중…';
-  $("sList").innerHTML = "";
   try {
-    const {list, count} = await fetchPapers(term, $("sDays").value, 200);
-    lastSearch = list; drawSearch(count);
+    const {list, count} = await fetchPapers(sTerm, sPr, 200, sStart);
+    lastSearch = lastSearch.concat(list); sCount = count; sStart += 200;
+    drawSearch();
   } catch (err) {
     $("sStatus").textContent = "검색하지 못했습니다. 잠시 후 다시 시도해 주세요.";
   }
-};
-function drawSearch(count) {
+}
+$("sForm").onsubmit = e => { e.preventDefault(); runSearch(); };
+$("sMore").onclick = () => runSearch(true);
+function drawSearch() {
   const sciOnly = $("sSci").checked;
   const shown = lastSearch.filter(p => !sciOnly || p.sci);
-  $("sStatus").textContent = `${shown.length}건 표시` + (count > lastSearch.length ? ` (PubMed 전체 ${count.toLocaleString()}건 중 최신 ${lastSearch.length}건)` : "") + (sciOnly && lastSearch.length - shown.length ? ` · 비SCIE ${lastSearch.length - shown.length}건 숨김` : "");
+  $("sStatus").textContent = `${periodText(sPr)} · ${shown.length}건 표시` + (sCount > sStart ? ` (PubMed 전체 ${sCount.toLocaleString()}건 중 ${sStart}건 확인)` : "") + (sciOnly && lastSearch.length - shown.length ? ` · 비SCIE ${lastSearch.length - shown.length}건 숨김` : "");
   $("sList").innerHTML = shown.length ? shown.map(card).join("") : '<div class="empty">결과가 없습니다. 검색어나 기간을 바꿔 보세요.</div>';
+  $("sMore").hidden = !(sCount > sStart);
 }
-$("sSci").onchange = () => lastSearch.length && drawSearch(0);
+$("sSci").onchange = () => lastSearch.length && drawSearch();
+$("sDays").onchange = () => $("sRange").classList.toggle("on", $("sDays").value === "custom");
+
+/* 기간 빠른 선택: 올해, 작년, 최근 2년 */
+document.querySelectorAll(".quick").forEach(box => {
+  const y = new Date().getFullYear(), pf = box.dataset.for;
+  const opts = [[`${y}년`, `${y}-01-01`, today()], [`${y - 1}년`, `${y - 1}-01-01`, `${y - 1}-12-31`],
+                [`${y - 2}년`, `${y - 2}-01-01`, `${y - 2}-12-31`], ["최근 2년", `${y - 2}-${today().slice(5)}`, today()]];
+  box.innerHTML = opts.map(([l, f, t]) => `<button type="button" data-f="${f}" data-t="${t}">${l}</button>`).join("");
+  box.onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    $(pf + "From").value = b.dataset.f; $(pf + "To").value = b.dataset.t;
+    pf === "f" ? loadFeed() : ($("sQ").value.trim() ? runSearch() : $("sQ").focus());
+  };
+});
+["f", "s"].forEach(pf => { $(pf + "To").value = today(); $(pf + "From").value = `${new Date().getFullYear()}-01-01`; });
 
 /* ---------- 알림 조건 ---------- */
 function renderRule() {

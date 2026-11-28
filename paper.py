@@ -8,6 +8,7 @@ PubMed에 새로 등록된 논문 중
 사용:
   python3 paper.py run            새 논문 확인 → 알림 발송 (GitHub Actions가 1시간마다 실행)
   python3 paper.py run --dry      발송·기록 없이 미리보기
+  python3 paper.py daily          하루 1회 알림 (새 논문 없으면 '없음' 안내도 발송)
   python3 paper.py init           현재까지 나온 논문은 '본 것'으로 처리 (첫 설치 때 폭탄 알림 방지)
   python3 paper.py search 30      최근 30일 검색 결과를 화면에 표시 (발송 없음)
   python3 paper.py test           알림 채널 연결 시험 메시지 발송
@@ -231,7 +232,7 @@ def save_seen(seen):
         json.dump(dict(sorted(seen.items())), f, indent=0)
 
 
-def run(dry=False, init=False):
+def run(dry=False, init=False, daily=False):
     cfg = load_cfg()
     global cfg_req_name
     cfg_req_name = cfg["required"]["name"]
@@ -246,10 +247,21 @@ def run(dry=False, init=False):
         save_seen(seen)
         print(f"초기화: {len(papers)}건을 본 것으로 기록")
         return
+    link = f"\n\n🖥 대시보드: {E('DASHBOARD_URL')}" if E("DASHBOARD_URL") else ""
+    today = datetime.now(KST).strftime("%m/%d")
     if not new:
+        if not daily:
+            return
+        head = f"📅 {today} 논문 알림 — 새 SCI(E) 논문 없음"
+        text = f"{head}\n{cfg_req_name} 관련 조건에 맞는 새 논문이 지난 알림 이후 없었습니다." + link
+        if dry:
+            print("\n" + text)
+        else:
+            notify(f"[biopaper] {head}", text)
         return
-    head = f"🔬 새 SCI(E) 논문 {len(new)}건 — {cfg_req_name}"
-    text = head + "\n\n" + "\n\n".join(fmt(p) for p in new)
+    head = (f"📅 {today} 논문 알림 — 새 SCI(E) 논문 {len(new)}건" if daily
+            else f"🔬 새 SCI(E) 논문 {len(new)}건 — {cfg_req_name}")
+    text = head + "\n\n" + "\n\n".join(fmt(p) for p in new) + link
     if dry:
         print("\n" + text)
         return
@@ -268,7 +280,9 @@ def main():
     a = sys.argv[1:]
     cmd = a[0] if a else "-h"
     if cmd == "run":
-        run(dry="--dry" in a)
+        run(dry="--dry" in a, daily="--daily" in a)
+    elif cmd == "daily":
+        run(dry="--dry" in a, daily=True)
     elif cmd == "init":
         run(init=True)
     elif cmd == "search":
