@@ -25,7 +25,7 @@ Actions → paper-alert → Run workflow 에서 mode=test 로 연결 시험 메�
 ```
 # config.json 수정 후
 node encrypt.mjs                          # 대시보드용 암호화본 갱신 (.env 의 BIOPAPER_CODE)
-gh secret set CONFIG_JSON < config.json   # 알림용 조건 갱신
+python3 -c "import json;print(json.dumps(json.load(open('config.json')),ensure_ascii=False))" | gh secret set CONFIG_JSON  # 알림용 조건 갱신(한 줄로)
 git add docs/config.enc && git commit -m "조건 갱신" && git push
 ```
 보안코드를 바꿀 때는 `.env`의 `BIOPAPER_CODE`를 고친 뒤 `node encrypt.mjs`를 다시 실행해 올리면 됩니다.
