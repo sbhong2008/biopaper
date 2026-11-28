@@ -5,10 +5,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "auto=설정대로, daily=지금 일일 알림, run=새 논문 있을 때만, test=연결 시험"
+        description: "auto=설정대로, daily=지금 일일 알림, run=새 논문 있을 때만, test=연결 시험, sample=최근 3건 예시 알림"
         default: auto
         type: choice
-        options: [auto, daily, run, test]
+        options: [auto, daily, run, test, sample]
 permissions:
   contents: write
 concurrency: paper-alert

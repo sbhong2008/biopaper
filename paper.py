@@ -15,6 +15,7 @@ docs/settings.enc 에 암호화되어 저장됩니다 (해독 키 = Secret SETTI
   python3 paper.py <명령> --dry    발송·기록 없이 미리보기
   python3 paper.py search 30      최근 30일 검색 결과 표시 (발송 없음)
   python3 paper.py test           알림 연결 시험 메시지
+  python3 paper.py sample         최근 3건으로 실제 모양의 예시 알림 (초록 영문+한글 포함)
   python3 paper.py show           현재 설정 요약 보기
 
 환경변수(.env 또는 GitHub Secrets):
@@ -331,6 +332,23 @@ def run(daily=False, dry=False):
     sys.exit("발송 실패 — 다음 실행 때 다시 보냅니다")
 
 
+def sample(n=3, dry=False):
+    """받는 분 시험용: 이미 보낸 논문이어도 최근 n건으로 실제 모양의 알림 발송 (기록 안 남김)"""
+    st = load_settings()
+    cfg, dl = st["config"], st["delivery"]
+    req = cfg["required"]["name"]
+    papers, _, _ = select(cfg, 30)
+    if not papers:
+        print("최근 30일 해당 논문 없음")
+        return
+    head = f"🧪 [예시] 논문 알림 — 최근 SCI(E) 논문 {min(n, len(papers))}건"
+    text = (head + "\n(실제 알림이 이런 모양으로 옵니다. 이 메시지는 시험용입니다.)\n\n"
+            + "\n\n".join(fmt(p, req, True) for p in papers[:n]))
+    if E("DASHBOARD_URL"):
+        text += f"\n\n🖥 대시보드: {E('DASHBOARD_URL')}"
+    print(text) if dry else notify(dl, f"[biopaper] {head}", text)
+
+
 def auto(dry=False):
     """1시간마다 호출 — 설정한 방식·시각·요일에 맞을 때만 발송"""
     dl = load_settings()["delivery"]
@@ -377,6 +395,8 @@ def main():
         for p in papers:
             print(fmt(p, st["config"]["required"]["name"], True) + "\n")
         print(f"PubMed {total}건 중 SCIE {len(papers)}건 (비SCIE {skipped}건 제외)")
+    elif cmd == "sample":
+        sample(dry=dry)
     elif cmd == "test":
         notify(load_settings()["delivery"], "[biopaper] 연결 시험", "✅ biopaper 알림 연결 시험 메시지입니다.")
     elif cmd == "show":

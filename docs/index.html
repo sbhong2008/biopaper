@@ -263,7 +263,7 @@ label.chk input{width:18px;height:18px;accent-color:var(--accent)}
 
   <div class="savebar">
     <button class="btn" id="stSave" type="button">저장</button>
-    <button class="btn ghost" id="stTest" type="button">시험 메시지 보내기</button>
+    <button class="btn ghost" id="stTest" type="button">예시 알림 보내기</button>
     <div class="small" id="stMsg"></div>
   </div>
 </section>
@@ -659,8 +659,8 @@ $("stTest").onclick = async () => {
   if (!token) { $("stMsg").textContent = "⚠️ 저장 권한 토큰이 필요합니다."; return; }
   $("stMsg").innerHTML = '<span class="spin"></span>요청 중…';
   try {
-    await api("POST", "actions/workflows/alert.yml/dispatches", token, {ref: "main", inputs: {mode: "test"}});
-    $("stMsg").textContent = "✅ 시험 메시지를 요청했습니다. 1~2분 안에 저장된 설정의 메일·텔레그램으로 도착합니다.";
+    await api("POST", "actions/workflows/alert.yml/dispatches", token, {ref: "main", inputs: {mode: "sample"}});
+    $("stMsg").textContent = "✅ 예시 알림을 요청했습니다. 1~3분 안에 저장된 설정의 메일·텔레그램으로 최근 논문 3건이 도착합니다.";
   } catch (e) { $("stMsg").textContent = "⚠️ 요청하지 못했습니다 (" + e + "). 토큰에 Actions 권한이 있는지 확인해 주세요."; }
 };
 
