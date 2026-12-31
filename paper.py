@@ -3,6 +3,7 @@
 
 PubMed에 새로 등록된 논문 중
   [필수 키워드] AND [주제 키워드 1개 이상]  이고  SCIE 저널(ISSN 목록)인 것만
+  (solo 표시된 키워드는 필수 키워드 없이 단독으로도 검색)
 텔레그램·이메일로 보냅니다.
 
 설정(키워드·받는 메일·발송 시각 등)은 대시보드 '설정' 탭에서 바꾸며
@@ -117,10 +118,20 @@ def group_query(terms):
     return "(" + " OR ".join(f'"{t}"[tiab]' for t in terms) + ")"
 
 
+def solo_mode(cfg):
+    """단독 검색 키워드가 하나라도 있으면 True (없으면 기존 방식: 필수 AND 주제)"""
+    return bool(cfg["required"].get("solo") or any(t.get("solo") for t in cfg["topics"]))
+
+
 def build_query(cfg):
     q_req = group_query(cfg["required"]["terms"])
     if cfg["required"].get("mesh"):  # MeSH 색인도 포함
         q_req = q_req[:-1] + f' OR "{cfg["required"]["mesh"]}"[mh])'
+    if solo_mode(cfg):
+        parts = [q_req] if cfg["required"].get("solo") else []
+        parts += [group_query(t["terms"]) if t.get("solo") else f"({q_req} AND {group_query(t['terms'])})"
+                  for t in cfg["topics"] if t.get("terms")]
+        return "(" + " OR ".join(parts) + ")"
     q_topic = "(" + " OR ".join(group_query(t["terms"]) for t in cfg["topics"] if t.get("terms")) + ")"
     return f"{q_req} AND {q_topic}"
 
@@ -143,7 +154,7 @@ def fetch(cfg, days):
 
 
 def abstracts(pmids):
-    """{pmid: (제목+초록, 초록)}"""
+    """{pmid: (제목+초록+저자 키워드, 초록, MeSH 목록)}"""
     res = {}
     for i in range(0, len(pmids), 100):
         xml = eutils("efetch.fcgi", {"db": "pubmed", "id": ",".join(pmids[i:i + 100]), "retmode": "xml"}, as_json=False)
@@ -154,7 +165,9 @@ def abstracts(pmids):
             t = " ".join(re.findall(r"<ArticleTitle[^>]*>(.*?)</ArticleTitle>", art, re.S))
             a = " ".join(re.findall(r"<AbstractText[^>]*>(.*?)</AbstractText>", art, re.S))
             clean = lambda x: html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", x))).strip()
-            res[m.group(1)] = (clean(t + " " + a), clean(a))
+            kw = " ; ".join(re.findall(r"<Keyword\b[^>]*>(.*?)</Keyword>", art, re.S))
+            mesh = [clean(x) for x in re.findall(r"<DescriptorName[^>]*>(.*?)</DescriptorName>", art, re.S)]
+            res[m.group(1)] = (clean(t + " " + a + " ; " + kw), clean(a), mesh)
     return res
 
 
@@ -163,9 +176,37 @@ def load_issn():
     return {l.strip().upper() for l in open(ISSN, encoding="utf-8") if l.strip() and not l.startswith("#")}
 
 
-def matched_topics(cfg, text):
-    t = text.lower()
-    return [tp["name"] for tp in cfg["topics"] if any(term.lower() in t for term in tp.get("terms", []))]
+def norm(s):
+    # PubMed처럼 하이픈과 공백을 같게 취급
+    return re.sub(r"[\s\-\u2010-\u2013]+", " ", s.lower())
+
+
+def matched_topics(cfg, text, mesh=()):
+    t, r = norm(text), cfg["required"]
+    has = lambda terms: any(norm(x) in t for x in terms)
+    req = not solo_mode(cfg) or has(r["terms"]) or (r.get("mesh") in mesh)
+    return ([r["name"]] if r.get("solo") and req else []) + [
+        tp["name"] for tp in cfg["topics"] if (tp.get("solo") or req) and has(tp.get("terms", []))]
+
+
+def pick(papers, n):
+    """n건 초과 시 건수 많은 키워드가 나머지를 밀어내지 않도록 키워드별로 번갈아 고르고, 키워드끼리 모아 정렬"""
+    groups = {}
+    for p in papers:
+        groups.setdefault(p["topics"][0], []).append(p)
+    if len(papers) > n:
+        kept, left = {g: [] for g in groups}, n
+        for i in range(max(map(len, groups.values()))):
+            for g, ps in groups.items():
+                if i < len(ps) and left > 0:
+                    kept[g].append(ps[i])
+                    left -= 1
+        groups = kept
+    return [p for ps in groups.values() for p in ps]
+
+
+def label(cfg):
+    return "등록한 키워드" if solo_mode(cfg) else cfg["required"]["name"]
 
 
 def select(cfg, days):
@@ -180,7 +221,7 @@ def select(cfg, days):
         if cfg.get("sci_only", True) and not issns & scie:
             skipped += 1
             continue
-        full, ab = texts.get(d["uid"], (d.get("title", ""), ""))
+        full, ab, mesh = texts.get(d["uid"], (d.get("title", ""), "", []))
         doi = next((a["value"] for a in d.get("articleids", []) if a.get("idtype") == "doi"), "")
         au = [a["name"] for a in d.get("authors", [])]
         out.append({
@@ -188,7 +229,7 @@ def select(cfg, days):
             "title": re.sub(r"<[^>]+>", "", d.get("title", "")).strip(),
             "journal": d.get("fulljournalname") or d.get("source", ""),
             "authors": ", ".join(au[:3]) + (" et al." if len(au) > 3 else ""),
-            "date": d.get("pubdate", ""), "topics": matched_topics(cfg, full) or ["(MeSH 색인)"],
+            "date": d.get("pubdate", ""), "topics": matched_topics(cfg, full, mesh) or ["(MeSH 색인)"],
             "url": f"https://pubmed.ncbi.nlm.nih.gov/{d['uid']}/",
         })
     return out, len(docs), skipped
@@ -227,9 +268,10 @@ def snippet(a, limit=600):
     return (cut[:end + 1] if end > limit * 0.4 else cut.rsplit(" ", 1)[0]) + " …"
 
 
-def fmt(p, req_name, with_abs):
+def fmt(p, cfg, with_abs):
+    tags = ("" if solo_mode(cfg) else cfg["required"]["name"] + " + ") + ", ".join(p["topics"])
     s = (f"📄 {p['title']}\n"
-         f"🏷 {req_name} + {', '.join(p['topics'])}\n"
+         f"🏷 {tags}\n"
          f"📰 {p['journal']} ({p['date']})\n"
          f"👥 {p['authors']}\n"
          f"🔗 {p['url']}" + (f"\nDOI: {p['doi']}" if p["doi"] else ""))
@@ -297,7 +339,7 @@ def notify(dl, subject, text):
 def run(daily=False, dry=False):
     st = load_settings()
     cfg, dl = st["config"], st["delivery"]
-    req = cfg["required"]["name"]
+    req = label(cfg)
     seen = jload(SEEN, {})
     papers, total, skipped = select(cfg, cfg.get("lookback_days", 3))
     new = [p for p in papers if key(p["pmid"]) not in seen]
@@ -314,9 +356,9 @@ def run(daily=False, dry=False):
             print("\n" + text)
             return True
         return notify(dl, f"[biopaper] {head}", text)
-    shown = new[: int(dl["max_items"])]
+    shown = pick(new, int(dl["max_items"])) if solo_mode(cfg) else new[: int(dl["max_items"])]
     head = f"📅 {day} 논문 알림 — 새 SCI(E) 논문 {len(new)}건" if daily else f"🔬 새 SCI(E) 논문 {len(new)}건 — {req}"
-    text = head + "\n\n" + "\n\n".join(fmt(p, req, dl["abstract"]) for p in shown)
+    text = head + "\n\n" + "\n\n".join(fmt(p, cfg, dl["abstract"]) for p in shown)
     if len(new) > len(shown):
         text += f"\n\n…외 {len(new) - len(shown)}건은 대시보드에서 확인하세요."
     text += link
@@ -336,14 +378,13 @@ def sample(n=3, dry=False):
     """받는 분 시험용: 이미 보낸 논문이어도 최근 n건으로 실제 모양의 알림 발송 (기록 안 남김)"""
     st = load_settings()
     cfg, dl = st["config"], st["delivery"]
-    req = cfg["required"]["name"]
     papers, _, _ = select(cfg, 30)
     if not papers:
         print("최근 30일 해당 논문 없음")
         return
     head = f"🧪 [예시] 논문 알림 — 최근 SCI(E) 논문 {min(n, len(papers))}건"
     text = (head + "\n(실제 알림이 이런 모양으로 옵니다. 이 메시지는 시험용입니다.)\n\n"
-            + "\n\n".join(fmt(p, req, True) for p in papers[:n]))
+            + "\n\n".join(fmt(p, cfg, True) for p in papers[:n]))
     if E("DASHBOARD_URL"):
         text += f"\n\n🖥 대시보드: {E('DASHBOARD_URL')}"
     print(text) if dry else notify(dl, f"[biopaper] {head}", text)
@@ -372,9 +413,9 @@ def auto(dry=False):
 def show():
     s = load_settings()
     c, d = s["config"], s["delivery"]
-    print("필수:", c["required"]["name"], c["required"]["terms"])
+    print("필수:", c["required"]["name"], c["required"]["terms"], "[단독]" if c["required"].get("solo") else "")
     for t in c["topics"]:
-        print(" 주제:", t["name"], t["terms"])
+        print(" 주제:", t["name"], t["terms"], "[단독]" if t.get("solo") else "")
     print("방식:", "매일 1회" if d["mode"] == "daily" else "새 논문 즉시", f"{d['hour']}시", "요일:", "".join(WEEK[i] for i in d["days"]))
     print("메일:", d["email_on"], f"{len(d['mail_to'])}개 주소" if d["mail_to"] else "(기본 주소)", "/ 텔레그램:", d["telegram_on"],
           "/ 없음 안내:", d["send_empty"], "/ 초록:", d["abstract"])
@@ -393,7 +434,7 @@ def main():
         st = load_settings()
         papers, total, skipped = select(st["config"], int(a[1]) if len(a) > 1 and a[1].isdigit() else 30)
         for p in papers:
-            print(fmt(p, st["config"]["required"]["name"], True) + "\n")
+            print(fmt(p, st["config"], True) + "\n")
         print(f"PubMed {total}건 중 SCIE {len(papers)}건 (비SCIE {skipped}건 제외)")
     elif cmd == "sample":
         sample(dry=dry)
